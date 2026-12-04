@@ -1770,6 +1770,49 @@ def clear_cash(state: dict[str, Any], target: Any) -> dict[str, Any]:
     return {"before": before, "target": target, "name": acc.get("name") or target}
 
 
+def close_account(state: dict[str, Any], target: Any) -> dict[str, Any]:
+    """注销账户：要求已清仓、无挂单、无欠款，删掉账户记录，剩余现金一并作废。
+
+    不做自动清仓：销户是破坏性操作，必须由用户自己先卖光、撤单、还债，
+    避免误触把持仓和资产直接抹掉。
+    """
+    target = str(target or "").strip()
+    if not target:
+        raise MarketError("请指定要注销的账户。")
+    acc = (state.get("accounts") or {}).get(target)
+    if acc is None:
+        raise MarketError("该用户还没有开户。")
+
+    held = [
+        code
+        for code, pos in (acc.get("positions") or {}).items()
+        if int(pos.get("shares") or 0) > 0
+    ]
+    if held:
+        names = [display_label(state["stocks"][c]) for c in held[:3] if c in state.get("stocks")]
+        more = f" 等 {len(held)} 个品种" if len(held) > 3 else ""
+        raise MarketError(
+            f"还有持仓（{'、'.join(names)}{more}），请先全部卖出再销户。"
+        )
+
+    orders = [
+        oid
+        for oid, order in (state.get("orders") or {}).items()
+        if order.get("user") == target
+    ]
+    if orders:
+        raise MarketError(f"还有 {len(orders)} 笔挂单，请先撤单再销户。")
+
+    debt = int(acc.get("debt") or 0)
+    if debt > 0:
+        raise MarketError(f"还欠 {fmt_money(debt)} 元，请先还清再销户。")
+
+    cash = int(acc.get("cash", 0))
+    name = str(acc.get("name") or target)
+    state["accounts"].pop(target, None)
+    return {"user": target, "name": name, "cash": cash}
+
+
 # --------------------------------------------------------------------------- #
 # 查询
 # --------------------------------------------------------------------------- #

@@ -301,6 +301,39 @@ async def main() -> int:
     async for res in plugin.market(event, "transfer 10003 1"):
         check("指令分发 transfer", res)
 
+    # 销户：自己销自己、有持仓拒绝、管理员可代办、非管理员不能动别人
+    ns_close = "group_close"
+    u_self = FakeEvent(gid="777777", uid="30001")
+    check("销户目标开户", await plugin._cmd_open(u_self, ns_close, cfg, []))
+    check("销户(自己)", await plugin._cmd_close_account(u_self, ns_close, cfg, []))
+    reopened = await plugin._cmd_open(u_self, ns_close, cfg, [])
+    check("销户后重新开户", reopened)
+    if "100,000.00" not in reopened.get("text", ""):
+        failures.append("销户后初始资金")
+        print("FAIL 重新开户应照常发初始资金:", reopened.get("text", ""))
+
+    u_hold = FakeEvent(gid="777777", uid="30002")
+    await plugin._cmd_open(u_hold, ns_close, cfg, [])
+    await plugin._cmd_buy(u_hold, ns_close, cfg, ["ST001", "10"])
+    try:
+        await plugin._cmd_close_account(u_hold, ns_close, cfg, [])
+    except Exception as exc:  # noqa: BLE001
+        print(f"OK   销户拒绝(有持仓): {exc}")
+    else:
+        failures.append("销户持仓拦截")
+        print("FAIL 有持仓时不应允许销户")
+
+    u_other = FakeEvent(gid="777777", uid="30003")
+    await plugin._cmd_open(u_other, ns_close, cfg, [])
+    try:
+        await plugin._cmd_close_account(u_hold, ns_close, cfg, ["30003"])
+    except Exception as exc:  # noqa: BLE001
+        print(f"OK   销户拒绝(非管理员): {exc}")
+    else:
+        failures.append("销户权限")
+        print("FAIL 非管理员不应能给别人销户")
+    check("销户(管理员代办)", await plugin._cmd_close_account(event, ns_close, cfg, ["30003"]))
+
     data_file = (
         Path(os.environ["ASTRBOT_ROOT"])
         / "data"

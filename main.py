@@ -75,6 +75,8 @@ ALIASES = {
     "transfer": "transfer",
     "give": "give",
     "clear": "clear",
+    "销户": "close_account",
+    "注销": "close_account",
 }
 
 NEED_ACCOUNT = "你还没有开户，请先发送「/股市 开户」。"
@@ -95,6 +97,7 @@ USAGE = {
     "transfer": "用法：/股市 transfer @对方 1000，或 /股市 transfer QQ号 1000",
     "give": "用法：/股市 give @对方 1000（管理员）",
     "clear": "用法：/股市 clear @对方（管理员）",
+    "销户": "用法：/股市 销户（注销自己的账户，需先清仓、撤单、还清欠款）",
 }
 
 
@@ -1261,6 +1264,34 @@ class StockMarketPlugin(Star):
         return event.plain_result(
             f"已清空 {info['name']} 的可用资金（原有 {engine.fmt_money(info['before'])} 元）\n"
             "挂单已一并撤销，持仓保持不变。"
+        )
+
+    async def _cmd_close_account(self, event, namespace, cfg, rest):
+        """销户：自己销自己；股市管理员可以 @ 别人代办。
+
+        必须已清仓、无挂单、无欠款，避免误操作把资产直接抹掉。
+        """
+        me = self._user(event)
+        target, target_name = self._at_target(event, rest)
+        target = target or me
+        closing_other = target != me
+        if closing_other:
+            self._require_market_admin(event, cfg, "给别人销户")
+
+        async with self._session(namespace, cfg) as state:
+            state = self._require(state)
+            if target_name:
+                engine.touch_name(state, target, target_name)
+            info = engine.close_account(state, target)
+
+        head = (
+            "已注销你的账户"
+            if not closing_other
+            else f"已注销 {info['name']} 的账户"
+        )
+        return event.plain_result(
+            f"{head}，账户内 {engine.fmt_money(info['cash'])} 元一并作废。\n"
+            "如需重新入市，发送「/股市 开户」即可，初始资金照常发放。"
         )
 
     async def _cmd_help(self, event, namespace, cfg, rest):

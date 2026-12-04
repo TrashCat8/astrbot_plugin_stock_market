@@ -1145,6 +1145,48 @@ def test_real_mode_requires_quote_before_trade() -> None:
     assert trade["shares"] == 100
 
 
+def test_close_account_guards_then_deletes() -> None:
+    """销户必须先清仓、撤单、还清欠款；删户后可重新开户并照常发初始资金。"""
+    state = fresh()
+    engine.ensure_account(state, "u1", CFG)
+    engine.buy(state, "u1", "ST001", "10", CFG)
+
+    try:
+        engine.close_account(state, "u1")
+    except engine.MarketError as exc:
+        assert "持仓" in str(exc), exc
+    else:  # pragma: no cover
+        raise AssertionError("有持仓时不应允许销户")
+
+    engine.sell(state, "u1", "ST001", "10", CFG)
+    engine.place_order(state, "u1", "buy", "ST001", "10", "1.00", CFG)
+    try:
+        engine.close_account(state, "u1")
+    except engine.MarketError as exc:
+        assert "挂单" in str(exc), exc
+    else:  # pragma: no cover
+        raise AssertionError("有挂单时不应允许销户")
+
+    for oid in list(state["orders"]):
+        engine.cancel_order(state, "u1", oid)
+    state["accounts"]["u1"]["debt"] = 500
+    try:
+        engine.close_account(state, "u1")
+    except engine.MarketError as exc:
+        assert "欠" in str(exc), exc
+    else:  # pragma: no cover
+        raise AssertionError("有欠款时不应允许销户")
+
+    state["accounts"]["u1"]["debt"] = 0
+    cash = state["accounts"]["u1"]["cash"]
+    info = engine.close_account(state, "u1")
+    assert info["cash"] == cash
+    assert "u1" not in state["accounts"]
+
+    acc = engine.ensure_account(state, "u1", CFG)
+    assert acc["cash"] == CFG.initial_capital
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
