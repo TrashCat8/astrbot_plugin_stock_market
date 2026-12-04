@@ -30,6 +30,8 @@ from .market.feeds import QuoteFeed
 from .market.storage import GroupStore, NameStore
 
 PLUGIN_NAME = "astrbot_plugin_stock_market"
+# 每个群账本最多加载多少个品种（默认池 17 个，留足空间给群友按需增加）
+MAX_INSTRUMENTS = 80
 
 # 消息按钮要求 AstrBot >= 4.29.4；老版本自动退回纯文字
 HAS_BUTTON_ACTION = hasattr(filter, "button_action")
@@ -112,6 +114,7 @@ class StockMarketPlugin(Star):
         except OSError:
             asset_dir = None
         render.set_asset_dir(asset_dir)
+        self._sync_llm_tools(cfg)
 
     # ------------------------------------------------------------------ #
     # 基础设施
@@ -119,6 +122,31 @@ class StockMarketPlugin(Star):
 
     def _cfg(self) -> Config:
         return Config.from_plugin_config(self.config)
+
+    LLM_TOOL_NAMES = (
+        "stock_market",
+        "stock_account",
+        "stock_trade",
+        "stock_repay",
+        "stock_play",
+        "stock_chart",
+        "stock_help",
+    )
+
+    def _sync_llm_tools(self, cfg: Config) -> None:
+        """按配置启用/停用 LLM 工具；默认关闭，避免模型在闲聊时直接下单。"""
+        context = getattr(self, "context", None)
+        if context is None:
+            return
+        for name in self.LLM_TOOL_NAMES:
+            try:
+                if cfg.llm_tools:
+                    context.activate_llm_tool(name)
+                else:
+                    context.deactivate_llm_tool(name)
+            except Exception:
+                # 老版本 AstrBot 没有这两个方法时忽略，工具体里还有一层开关
+                continue
 
     def _namespace(self, event: AstrMessageEvent) -> str:
         group_id = event.get_group_id()
@@ -267,6 +295,12 @@ class StockMarketPlugin(Star):
                 f"没有找到「{raw}」。股票用代码（sh601988、sz300750、hk00700、usAAPL），"
                 "指数可用「上证」「纳指」「恒生」等。"
             )
+        # 账本品种数上限：防止有人刷任意代码把账本和行情请求撑爆
+        if len(state.get("stocks", {})) >= MAX_INSTRUMENTS:
+            raise MarketError(
+                f"本群已加载 {MAX_INSTRUMENTS} 个品种，达到上限；"
+                "先卖掉不看的品种，或联系管理员清理账本。"
+            )
         stock = engine.add_instrument(state, inst)
         quotes = await self.feed.snapshot([inst], 0)
         if not quotes.get(inst.code):
@@ -333,6 +367,20 @@ class StockMarketPlugin(Star):
         label = self._platform_label(event)
         return "official" in label and ("qq" in label or "q.qq" in label)
 
+    def _supports_buttons(self, event: AstrMessageEvent) -> bool:
+        """按钮只在平台真的能渲染时挂。
+
+        OneBot v11（aiocqhttp / SnowLuma）没有按钮消息段，AstrBot 会把 ActionRow
+        降级成一串「[Button unavailable] 行情」发到群里，等于每张卡多一条噪声，
+        所以这里直接按平台白名单放行。
+        """
+        label = self._platform_label(event)
+        if not label:
+            return False
+        if "aiocqhttp" in label or "onebot" in label:
+            return False
+        return True
+
     @staticmethod
     def _is_button_event(event: AstrMessageEvent) -> bool:
         fn = getattr(event, "is_button_interaction", None)
@@ -377,7 +425,7 @@ class StockMarketPlugin(Star):
 
         action_rows = (
             interactive.button_rows(rows, "快捷操作")
-            if cfg.interactive_buttons and rows
+            if cfg.interactive_buttons and rows and self._supports_buttons(event)
             else []
         )
         want_links = bool(cfg.text_chain and links and self._is_qq_official(event))
@@ -409,7 +457,7 @@ class StockMarketPlugin(Star):
             else text
         )
         chain: list[Any] = [interactive.Plain(body)]
-        if cfg.interactive_buttons and rows:
+        if cfg.interactive_buttons and rows and self._supports_buttons(event):
             chain.extend(interactive.button_rows(rows, "快捷操作"))
         return event.chain_result(chain)
 
@@ -423,6 +471,8 @@ class StockMarketPlugin(Star):
         if not self._allowed(event, cfg):
             return
 
+        # 插件加载完成后再同步一次 LLM 工具开关（__init__ 时工具可能还没注册进管理器）
+        self._sync_llm_tools(cfg)
         self._calls += 1
         if self._calls % 50 == 0:
             self.store.cleanup_cache()
@@ -544,9 +594,16 @@ class StockMarketPlugin(Star):
                     event,
                     cfg,
                     event.plain_result(
-                        "本群还没有配置外汇品种，请在插件配置里开启「外汇交易」。"
-                        if kind == "fx"
-                        else "本群还没有配置任何品种。"
+                        (
+                            "外汇只在真实行情模式下可用：请在插件配置里把「行情来源」"
+                            "切到「真实行情」，并确认已开启外汇交易。"
+                        )
+                        if kind == "fx" and cfg.data_source != "real"
+                        else (
+                            "本群还没有配置外汇品种，请在插件配置里开启「外汇交易」。"
+                            if kind == "fx"
+                            else "本群还没有配置任何品种。"
+                        )
                     ),
                     (),
                     (),
@@ -1222,6 +1279,12 @@ class StockMarketPlugin(Star):
             "round": str(cfg.round_seconds),
             "max_pct": f"{cfg.max_change_pct:g}",
             "floor": engine.fmt_money(cfg.min_price),
+            "sample": textfmt.sample_code(cfg),
+            "fx_line": (
+                "/股市 汇市 [页码]    查看外汇行情"
+                if cfg.data_source == "real"
+                else ""
+            ),
             "source_rule": textfmt.source_rule_text(cfg),
             "news_rule": textfmt.news_rule_text(cfg),
             "delist_rule": textfmt.delist_rule_text(cfg),
@@ -1699,6 +1762,8 @@ class StockMarketPlugin(Star):
                 page(number): 列表页码，从 1 开始
             '''
             cfg = self._cfg()
+            if not cfg.llm_tools:
+                return "本群未开启自然语言股市工具（可在插件配置里打开 llm_tools）。"
             namespace = self._namespace(event)
             if not self._allowed(event, cfg):
                 return "本群未启用股市插件。"
@@ -1737,6 +1802,8 @@ class StockMarketPlugin(Star):
                 view(string): overview=账户概览与持仓，leverage=杠杆欠款与强平价，orders=挂单，trades=最近成交
             '''
             cfg = self._cfg()
+            if not cfg.llm_tools:
+                return "本群未开启自然语言股市工具（可在插件配置里打开 llm_tools）。"
             namespace = self._namespace(event)
             user = self._user(event)
             if not self._allowed(event, cfg):
@@ -1846,6 +1913,8 @@ class StockMarketPlugin(Star):
                 leverage(number): 融资倍数，仅 margin 需要
             '''
             cfg = self._cfg()
+            if not cfg.llm_tools:
+                return "本群未开启自然语言股市工具（可在插件配置里打开 llm_tools）。"
             namespace = self._namespace(event)
             user = self._user(event)
             if not self._allowed(event, cfg):
@@ -1936,6 +2005,8 @@ class StockMarketPlugin(Star):
                 amount(number): 还款金额（元），传 0 表示能还多少还多少
             '''
             cfg = self._cfg()
+            if not cfg.llm_tools:
+                return "本群未开启自然语言股市工具（可在插件配置里打开 llm_tools）。"
             namespace = self._namespace(event)
             user = self._user(event)
             if not self._allowed(event, cfg):
@@ -1970,6 +2041,8 @@ class StockMarketPlugin(Star):
                 target(string): rob/transfer 的目标 QQ 号
             '''
             cfg = self._cfg()
+            if not cfg.llm_tools:
+                return "本群未开启自然语言股市工具（可在插件配置里打开 llm_tools）。"
             namespace = self._namespace(event)
             user = self._user(event)
             if not self._allowed(event, cfg):
@@ -2067,6 +2140,8 @@ class StockMarketPlugin(Star):
                 code(string): 品种代码，例如 SH600519、FX_USDCNY
             '''
             cfg = self._cfg()
+            if not cfg.llm_tools:
+                return "本群未开启自然语言股市工具（可在插件配置里打开 llm_tools）。"
             namespace = self._namespace(event)
             if not self._allowed(event, cfg):
                 return "本群未启用股市插件。"
@@ -2095,6 +2170,8 @@ class StockMarketPlugin(Star):
         async def llm_help(self, event: AstrMessageEvent):
             '''列出群内股市玩法的简要说明（指令、规则、手续费、杠杆）。用户问"怎么玩""有哪些功能"时使用。'''
             cfg = self._cfg()
+            if not cfg.llm_tools:
+                return "本群未开启自然语言股市工具（可在插件配置里打开 llm_tools）。"
             return (
                 "群内股市（虚拟资金，真实行情）：\n"
                 "/股市 开户 · 行情 [页码] · 汇市 · 持仓 [页码]\n"

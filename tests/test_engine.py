@@ -1107,6 +1107,44 @@ def test_news_can_exceed_round_cap() -> None:
         news_mod.maybe_generate = original
 
 
+def test_data_source_defaults_to_simulated() -> None:
+    """默认必须是本地模拟：老配置文件没有该字段时，升级不能把种子股清仓。"""
+    assert Config().data_source == "simulated"
+    assert Config.from_plugin_config({}).data_source == "simulated"
+    assert Config.from_plugin_config({"data_source": None}).data_source == "simulated"
+    assert Config.from_plugin_config({"data_source": "REAL"}).data_source == "real"
+    assert Config.from_plugin_config({"data_source": "nonsense"}).data_source == "simulated"
+
+
+def test_llm_tools_default_off() -> None:
+    """LLM 工具默认关闭，避免模型在闲聊时直接下单；需要显式打开。"""
+    assert Config().llm_tools is False
+    assert Config.from_plugin_config({}).llm_tools is False
+    assert Config.from_plugin_config({"llm_tools": True}).llm_tools is True
+
+
+def test_real_mode_requires_quote_before_trade() -> None:
+    """真实行情下没拿到过报价的品种只有参考价，不能成交。"""
+    from market.instruments import fx_instrument
+
+    cfg = Config(
+        data_source="real",
+        instruments=(fx_instrument("USD"),),
+        initial_capital=10_000_000,
+    )
+    state = engine.new_state("g", time.time(), cfg)
+    engine.ensure_account(state, "u1", cfg)
+    try:
+        engine.buy(state, "u1", "FX_USDCNY", "100", cfg)
+    except engine.MarketError as exc:
+        assert "报价" in str(exc), exc
+    else:  # pragma: no cover
+        raise AssertionError("没有真实报价时不应允许成交")
+    state["stocks"]["FX_USDCNY"]["quote_ts"] = time.time()
+    trade = engine.buy(state, "u1", "FX_USDCNY", "100", cfg)
+    assert trade["shares"] == 100
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

@@ -25,12 +25,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-try:  # 插件运行在 AstrBot 里；脱离 AstrBot 跑单元测试时退回标准库日志
+try:  # 插件运行在 AstrBot 里
     from astrbot.api import logger
-except Exception:  # pragma: no cover - 仅测试环境
-    import logging
+except Exception:  # pragma: no cover - 仅离线单测：用空实现，不引入 stdlib logging
+    class _NoopLogger:
+        def __getattr__(self, _name):
+            return lambda *args, **kwargs: None
 
-    logger = logging.getLogger("astrbot_plugin_stock_market")
+    logger = _NoopLogger()
 
 from .instruments import Instrument
 

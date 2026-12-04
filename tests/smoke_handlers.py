@@ -101,7 +101,9 @@ class FakeEvent:
     def image_result(self, path: str) -> Result:
         file = Path(path)
         payload = {"type": "image", "path": str(file), "size": file.stat().st_size}
-        chain = [Image(path=str(file))] if BUTTONS_OK else []
+        # AstrBot >= 4.29 的 Image 是 file 字段；旧版本用 path，这里两种都兼容
+        image = Image(file=str(file)) if BUTTONS_OK else None
+        chain = [image] if image is not None else []
         return Result(payload, chain)
 
     def chain_result(self, chain: list) -> Result:
@@ -155,8 +157,23 @@ async def main() -> int:
     check("帮助", await call("help"), "image")
 
     if BUTTONS_OK:
-        # 卡片按钮：行情卡（图片）+ 按钮行（chain），按钮 id 可路由
-        q = await call("quote")
+        # aiocqhttp（OneBot 11）渲染不了按钮，不能挂 ActionRow，否则群里会多一条
+        # 「[Button unavailable] 行情」噪声
+        naq = await call("quote")
+        na_items = naq if isinstance(naq, list) else [naq]
+        na_rows = [
+            comp
+            for item in na_items
+            for comp in getattr(item, "chain", [])
+            if isinstance(comp, ActionRow)
+        ]
+        print(("OK   " if not na_rows else "FAIL ") + f"aiocqhttp 不挂按钮: {len(na_rows)} 行")
+        if na_rows:
+            failures.append("aiocqhttp按钮")
+
+        # 卡片按钮：QQ 官方平台上行情卡（图片）+ 按钮行（chain），按钮 id 可路由
+        btn_event = FakeEvent(admin=True, platform="qq_official")
+        q = await plugin._cmd_quote(btn_event, namespace, cfg, [])
         items = q if isinstance(q, list) else [q]
         rows = [
             comp

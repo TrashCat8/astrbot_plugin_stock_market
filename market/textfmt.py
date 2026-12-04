@@ -175,17 +175,24 @@ def delist_span_text(cfg: Config) -> str:
     return round_span_text(cfg.delist_rounds, cfg.round_seconds)
 
 
+def sample_code(cfg: Config) -> str:
+    """帮助示例里的品种代码：真实行情用真实股票，模拟模式用内置种子。"""
+    return "SH600519" if cfg.data_source == "real" else "ST001"
+
+
 def help_text(cfg: Config) -> str:
+    sample = sample_code(cfg)
+    fx_line = "/股市 买入 FX_USDCNY 1000（外汇买卖同语法）\n" if cfg.data_source == "real" else ""
     return (
         "【群内股市】全部为虚拟资金，本群独立账户\n"
         "/股市 开户\n"
-        "/股市 行情 [页码] · 行情 SH600519 · 汇市 [页码]\n"
-        "/股市 买入 SH600519 100 · 卖出 SH600519 100\n"
-        "/股市 买入 FX_USDCNY 1000（外汇买卖同语法）\n"
-        "/股市 融资买入 SH600519 100 2 · 杠杆 · 还债\n"
-        "/股市 买单 SH600519 100 1430.00 · 卖单 SH600519 100 1500.00\n"
+        f"/股市 行情 [页码] · 行情 {sample}\n"
+        f"/股市 买入 {sample} 100 · 卖出 {sample} 100\n"
+        + fx_line
+        + f"/股市 融资买入 {sample} 100 2 · 杠杆 · 还债\n"
+        f"/股市 买单 {sample} 100 14.30 · 卖单 {sample} 100 15.00\n"
         "/股市 挂单 · 撤单 1 · 成交\n"
-        "/股市 新闻 · 走势 SH600519 · 持仓\n"
+        f"/股市 新闻 · 走势 {sample} · 持仓\n"
         "/股市 签到 · 排行 [N] · 盈亏 [N] · 补助\n"
         "/股市 db 1000 · 抢劫 @对方\n"
         "/股市 transfer @对方 1000\n\n"

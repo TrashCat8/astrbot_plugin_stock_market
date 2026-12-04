@@ -59,7 +59,7 @@ class Config:
     # 两套独立白名单：改名 / give+clear，均与 AstrBot 管理员完全独立
     rename_admins: list[str] = field(default_factory=list)
     market_admins: list[str] = field(default_factory=list)
-    # 行情来源：real 真实行情（默认，走 feeds）/ simulated 本地随机游走（离线兜底）
+    # 行情来源：simulated 本地随机游走（默认，兼容老账本）/ real 真实行情（走 feeds）
     data_source: str = "simulated"
     refresh_seconds: int = 60  # 真实行情缓存 TTL：同一批报价在这个时间内复用
     fx_enabled: bool = True
@@ -70,6 +70,8 @@ class Config:
     interactive_buttons: bool = True
     text_chain: bool = True
     broke_broadcast: bool = True
+    # 是否向 LLM 注册股市工具；默认关闭，避免模型在闲聊时直接下单
+    llm_tools: bool = False
 
     @property
     def order_ttl_rounds(self) -> int:
@@ -107,10 +109,11 @@ class Config:
         # 重大/黑天鹅新闻可以突破常规单轮涨跌上限，但仍有总上限兜底
         news_max_pct = min(100.0, max(max_pct, num("news_max_pct", 30.0, float)))
 
-        # 真实行情为默认来源；配置成 simulated 时退回本地随机游走
-        data_source = str(cfg.get("data_source") or "real").strip().lower()
+        # 默认保持本地模拟，避免升级时把已有账本的种子股悄悄清仓；
+        # 想用真实行情需要在插件配置里显式选 real
+        data_source = str(cfg.get("data_source") or "simulated").strip().lower()
         if data_source not in ("real", "simulated"):
-            data_source = "real"
+            data_source = "simulated"
         fx_enabled = bool(cfg.get("fx_enabled", True))
         # 只有真实行情才需要品种表；模拟模式沿用内置种子，保证离线/测试基线稳定
         instruments = (
@@ -169,5 +172,6 @@ class Config:
             instruments=instruments,
             interactive_buttons=bool(cfg.get("interactive_buttons", True)),
             text_chain=bool(cfg.get("text_chain", True)),
+            llm_tools=bool(cfg.get("llm_tools", False)),
             broke_broadcast=bool(cfg.get("broke_broadcast", True)),
         )

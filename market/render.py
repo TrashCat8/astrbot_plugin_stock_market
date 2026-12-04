@@ -12,12 +12,14 @@ from typing import Any, Sequence
 
 from PIL import Image, ImageDraw, ImageFont
 
-try:  # 运行在 AstrBot 里；离线单测退回标准库日志
+try:  # 运行在 AstrBot 里
     from astrbot.api import logger
-except Exception:  # pragma: no cover
-    import logging
+except Exception:  # pragma: no cover - 仅离线单测：用空实现，不引入 stdlib logging
+    class _NoopLogger:
+        def __getattr__(self, _name):
+            return lambda *args, **kwargs: None
 
-    logger = logging.getLogger("astrbot_plugin_stock_market")
+    logger = _NoopLogger()
 
 WIDTH = 760
 
@@ -628,16 +630,15 @@ _HELP_LINES: list[tuple[str, str]] = [
     ("全部为虚拟资金，本群独立账户。", "muted"),
     ("", "gap"),
     ("/股市 开户", "cmd"),
-    ("/股市 行情 [页码]     /股市 行情 SH600519", "cmd"),
-    ("/股市 汇市 [页码]    查看外汇行情", "cmd"),
-    ("/股市 买入 SH600519 100", "cmd"),
-    ("/股市 卖出 SH600519 100", "cmd"),
-    ("/股市 买入 FX_USDCNY 1000    外汇买卖同语法", "cmd"),
-    ("/股市 融资买入 SH600519 100 2  /股市 杠杆  /股市 还债", "cmd"),
-    ("/股市 买单 SH600519 100 1430.00", "cmd"),
-    ("/股市 卖单 SH600519 100 1500.00", "cmd"),
+    ("/股市 行情 [页码]     /股市 行情 {sample}", "cmd"),
+    ("{fx_line}", "cmd"),
+    ("/股市 买入 {sample} 100", "cmd"),
+    ("/股市 卖出 {sample} 100", "cmd"),
+    ("/股市 融资买入 {sample} 100 2  /股市 杠杆  /股市 还债", "cmd"),
+    ("/股市 买单 {sample} 100 14.30", "cmd"),
+    ("/股市 卖单 {sample} 100 15.00", "cmd"),
     ("/股市 挂单  /股市 撤单 1  /股市 成交", "cmd"),
-    ("/股市 新闻  /股市 走势 SH600519", "cmd"),
+    ("/股市 新闻  /股市 走势 {sample}", "cmd"),
     ("/股市 持仓 [页码]", "cmd"),
     ("/股市 签到  /股市 排行 [N]", "cmd"),
     ("/股市 盈亏 [N]  /股市 补助", "cmd"),
@@ -662,8 +663,11 @@ def render_help(values: dict[str, str], *, out: Path) -> Path:
     lines = []
     for text, kind in _HELP_LINES:
         formatted = text.format(**values) if text else text
-        # 值里带换行时拆成多行（退市规则较长，硬塞一行会超出卡片宽度）
-        lines.extend((part, kind) for part in formatted.split("\n"))
+        # 值里带换行时拆成多行（退市规则较长，硬塞一行会超出卡片宽度）；
+        # 占位符渲染为空的行（比如模拟模式没有外汇行）直接跳过，不留空档
+        lines.extend(
+            (part, kind) for part in formatted.split("\n") if part or kind == "gap"
+        )
     line_h = 34
     height = 40 + len(lines) * line_h + 30
     img, draw = _canvas(height)

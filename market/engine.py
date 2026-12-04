@@ -750,6 +750,11 @@ def is_delisted(stock: dict[str, Any]) -> bool:
 
 
 def require_tradable(stock: dict[str, Any], cfg: Config) -> None:
+    # 真实行情下，没拿到过报价的品种只有参考价（硬编码），不能用来成交
+    if cfg.data_source == "real" and not stock.get("quote_ts"):
+        raise MarketError(
+            f"{display_label(stock)} 还没有拿到真实报价，暂时不能交易，请稍后再试。"
+        )
     if not is_delisted(stock):
         return
     if cfg.auto_relist:

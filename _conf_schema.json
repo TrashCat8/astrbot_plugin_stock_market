@@ -9,7 +9,13 @@
     "description": "卡片附带可点击按钮",
     "type": "bool",
     "default": true,
-    "hint": "在行情/持仓/帮助卡片后附一行按钮（行情、汇市、持仓、签到、排行等），点击等价于发一条对应指令。需要 AstrBot >= 4.29.4 且适配器支持按钮（QQ 官方 / aiocqhttp 均可）；老版本会自动跳过。"
+    "hint": "在行情/持仓/帮助卡片后附一行按钮（行情、汇市、持仓、签到、排行等），点击等价于发一条对应指令。需要 AstrBot >= 4.29.4。仅 QQ 官方等支持按钮的平台生效；aiocqhttp（OneBot 11）无法渲染按钮，会自动跳过，不会出现 [Button unavailable] 之类的乱码文本。"
+  },
+  "llm_tools": {
+    "description": "向 LLM 注册股市工具（实验性）",
+    "type": "bool",
+    "default": false,
+    "hint": "开启后注册 7 个 LLM 工具（行情/账户/交易/还债/玩法/走势/帮助），群友可以用自然语言玩股市；注意其中 stock_trade 会直接下单，模型在闲聊时也可能调用，建议只在需要的群开启。默认关闭。"
   },
   "text_chain": {
     "description": "正文附带可点指令链",
@@ -20,10 +26,10 @@
   "data_source": {
     "description": "行情来源",
     "type": "string",
-    "default": "real",
-    "options": ["real", "simulated"],
-    "labels": ["真实行情（腾讯/新浪）", "本地模拟"],
-    "hint": "real 用腾讯股票 + 新浪外汇的真实报价，价格随市场变化；simulated 是插件原本的本地随机游走，适合断网或纯测试。"
+    "default": "simulated",
+    "options": ["simulated", "real"],
+    "labels": ["本地模拟（默认，兼容老账本）", "真实行情（腾讯/新浪）"],
+    "hint": "simulated 是原本的本地随机游走，老账本的 ST001~ST010 继续可用；real 用腾讯股票 + 新浪外汇的真实报价。注意：从 simulated 切到 real 时，不在真实品种表里的旧持仓会按最后价清算成现金（资产不丢，但持仓会变成新股票池）。"
   },
   "refresh_seconds": {
     "description": "真实行情缓存秒数",

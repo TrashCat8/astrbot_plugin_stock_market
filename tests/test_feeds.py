@@ -41,6 +41,12 @@ def fx_only(cur: str = "USD") -> Config:
     return Config(data_source="real", instruments=(fx_instrument(cur),))
 
 
+
+def mark_quoted(state) -> None:
+    """模拟已经拿到过真实报价：真实模式下没有 quote_ts 的品种禁止成交。"""
+    for stock in state["stocks"].values():
+        stock["quote_ts"] = time.time()
+
 def test_parse_tencent_fields() -> None:
     stock = Instrument("SH600519", "贵州茅台", "stock", "tencent", "sh600519", "白酒")
     quotes = feeds.parse_tencent(TENCENT_SAMPLE, {"sh600519": stock})
@@ -97,6 +103,7 @@ def test_jpy_precision_not_lost() -> None:
 def test_fx_buy_sell_closed_loop() -> None:
     cfg = fx_only("USD")
     state = engine.new_state("g", time.time(), cfg)
+    mark_quoted(state)
     engine.ensure_account(state, "u1", cfg)
     cash0 = state["accounts"]["u1"]["cash"]
 
@@ -122,6 +129,7 @@ def test_fx_micro_trade_rounds_fee_up() -> None:
     """最小单位成交（1 日元 ≈ 4 分）：手续费向上取整到 1 分，总额闭合。"""
     cfg = fx_only("JPY")
     state = engine.new_state("g", 0, cfg)
+    mark_quoted(state)
     engine.ensure_account(state, "u1", cfg)
     cash0 = state["accounts"]["u1"]["cash"]
     trade = engine.buy(state, "u1", "FX_JPYCNY", "1", cfg)
@@ -132,6 +140,7 @@ def test_fx_micro_trade_rounds_fee_up() -> None:
 def test_fx_limit_order_freeze() -> None:
     cfg = fx_only("USD")
     state = engine.new_state("g", 0, cfg)
+    mark_quoted(state)
     engine.ensure_account(state, "u1", cfg)
     # 限价 6.5000 低于现价 6.6600：买单挂起，冻结 = 6500 * 1000 / 10000 元 + 手续费
     result = engine.place_order(state, "u1", "buy", "FX_USDCNY", "1000", "6.5000", cfg)
@@ -145,6 +154,7 @@ def test_fx_limit_order_freeze() -> None:
 def test_fx_limit_order_executes() -> None:
     cfg = fx_only("USD")
     state = engine.new_state("g", 0, cfg)
+    mark_quoted(state)
     engine.ensure_account(state, "u1", cfg)
     result = engine.place_order(state, "u1", "buy", "FX_USDCNY", "100", "6.7000", cfg)
     assert result["executed_at"] == 6_660_000, result["executed_at"]
@@ -155,6 +165,7 @@ def test_apply_quotes_updates_state() -> None:
     stock = Instrument("SH600519", "贵州茅台", "stock", "tencent", "sh600519", "白酒")
     cfg = Config(data_source="real", instruments=(stock,))
     state = engine.new_state("g", 0, cfg)
+    mark_quoted(state)
     quotes = {
         "SH600519": feeds.Quote(
             code="SH600519",
@@ -182,6 +193,7 @@ def test_advance_real_never_walks() -> None:
     stock = Instrument("SH600519", "贵州茅台", "stock", "tencent", "sh600519")
     cfg = Config(data_source="real", instruments=(stock,))
     state = engine.new_state("g", 0, cfg)
+    mark_quoted(state)
     start = state["stocks"]["SH600519"]["price"]
     engine.advance(state, 300 * 50, cfg, quotes=None)
     assert state["stocks"]["SH600519"]["price"] == start
@@ -192,6 +204,7 @@ def test_migrate_legacy_ledger_liquidates() -> None:
     """老模拟账本切到真实行情：旧持仓按最后价结算成现金，资产不凭空蒸发。"""
     legacy_cfg = Config()  # 模拟模式，ST001 等
     state = engine.new_state("g", 0, legacy_cfg)
+    mark_quoted(state)
     engine.ensure_account(state, "u1", legacy_cfg)
     engine.buy(state, "u1", "ST001", "50", legacy_cfg)
     before = engine.account_total(state, state["accounts"]["u1"])
@@ -290,6 +303,7 @@ def test_first_quote_resets_placeholder_history() -> None:
 def test_full_quote_row_has_scale_and_text() -> None:
     cfg = Config(data_source="real", instruments=(fx_instrument("JPY"),))
     state = engine.new_state("g", 0, cfg)
+    mark_quoted(state)
     rows, page, pages = engine.quote_page(state, 1, cfg, kind="fx")
     row = rows[0]
     assert row["price_scale"] == 1_000_000, row
