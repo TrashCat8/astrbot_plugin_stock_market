@@ -43,6 +43,45 @@ def test_admin_lists_default_empty() -> None:
     assert Config.from_plugin_config({"rename_admins": [" 10002 ", ""]}).rename_admins == ["10002"]
 
 
+def test_broke_broadcast_fires_once_and_resets() -> None:
+    """净资产 ≤0 只播一次；回正后再次爆仓还能再播。"""
+    cfg = Config()
+    state = fresh()
+    acc = engine.ensure_account(state, "u1", cfg)
+    acc["cash"] = 0
+    acc["positions"] = {}
+    acc["debt"] = 0
+
+    alerts = engine.detect_broke(state)
+    assert len(alerts) == 1, alerts
+    assert alerts[0]["user"] == "u1"
+    assert alerts[0]["net"] == 0
+    assert acc["broke"] is True
+    assert engine.detect_broke(state) == []
+
+    acc["cash"] = 1
+    assert engine.detect_broke(state) == []
+    assert not acc.get("broke")
+
+    acc["cash"] = 0
+    assert len(engine.detect_broke(state)) == 1
+
+
+def test_broke_broadcast_ignores_negative_debt_with_assets() -> None:
+    """欠款超过资产算爆仓（net<0），有资产但欠款少的不算。"""
+    cfg = Config()
+    state = fresh()
+    acc = engine.ensure_account(state, "u1", cfg)
+    acc["cash"] = 1_000_000
+    acc["debt"] = 500_000
+    assert engine.detect_broke(state) == []
+    assert engine.account_net(state, acc) == 500_000
+
+    acc["debt"] = 2_000_000
+    alerts = engine.detect_broke(state)
+    assert len(alerts) == 1 and alerts[0]["net"] == -1_000_000
+
+
 def test_fee_rounds_up() -> None:
     assert engine.calc_fee(50_000, CFG) == 50, engine.calc_fee(50_000, CFG)
     assert engine.calc_fee(1, CFG) == 1
@@ -1066,6 +1105,44 @@ def test_news_can_exceed_round_cap() -> None:
         assert -12.5 <= capped <= -1.0, capped
     finally:
         news_mod.maybe_generate = original
+
+
+def test_data_source_defaults_to_simulated() -> None:
+    """默认必须是本地模拟：老配置文件没有该字段时，升级不能把种子股清仓。"""
+    assert Config().data_source == "simulated"
+    assert Config.from_plugin_config({}).data_source == "simulated"
+    assert Config.from_plugin_config({"data_source": None}).data_source == "simulated"
+    assert Config.from_plugin_config({"data_source": "REAL"}).data_source == "real"
+    assert Config.from_plugin_config({"data_source": "nonsense"}).data_source == "simulated"
+
+
+def test_llm_tools_default_off() -> None:
+    """LLM 工具默认关闭，避免模型在闲聊时直接下单；需要显式打开。"""
+    assert Config().llm_tools is False
+    assert Config.from_plugin_config({}).llm_tools is False
+    assert Config.from_plugin_config({"llm_tools": True}).llm_tools is True
+
+
+def test_real_mode_requires_quote_before_trade() -> None:
+    """真实行情下没拿到过报价的品种只有参考价，不能成交。"""
+    from market.instruments import fx_instrument
+
+    cfg = Config(
+        data_source="real",
+        instruments=(fx_instrument("USD"),),
+        initial_capital=10_000_000,
+    )
+    state = engine.new_state("g", time.time(), cfg)
+    engine.ensure_account(state, "u1", cfg)
+    try:
+        engine.buy(state, "u1", "FX_USDCNY", "100", cfg)
+    except engine.MarketError as exc:
+        assert "报价" in str(exc), exc
+    else:  # pragma: no cover
+        raise AssertionError("没有真实报价时不应允许成交")
+    state["stocks"]["FX_USDCNY"]["quote_ts"] = time.time()
+    trade = engine.buy(state, "u1", "FX_USDCNY", "100", cfg)
+    assert trade["shares"] == 100
 
 
 def main() -> int:
